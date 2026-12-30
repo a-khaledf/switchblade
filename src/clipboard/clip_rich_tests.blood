@@ -111,6 +111,32 @@ test "⌥⇧↵ pastes the selected clip as plain text and ↵ pastes it with it
     }
 }
 
+test "↵ with the Return Key set to Copy copies the clip and hides the panel; demo stays open with a toast" {
+    provide { std.sys.Host } {
+        provide { AppTest } {
+            let host = HostHandle { raw: 0 }
+            let vs = LauncherViewState.new()
+            let demo = cr_launcher()
+            demo.overrides.clip_enter_action = ClipEnterAction.Copy
+            app_refresh_results(mut demo, mut vs, host)
+            app_handle_key(mut demo, mut vs, host, KEY_RETURN, 0, 100)
+            assert demo.visible && demo.overlay.toast == "Copied clip"
+
+            let st = test_launcher(ViewMode.Clipboard, false)
+            st.visible = true
+            st.clipboard = ClipboardHistory.demo(CR_NOW)
+            st.clipboard.retention = ClipRetention.Forever
+            st.overrides.clip_enter_action = ClipEnterAction.Copy
+            app_refresh_results(mut st, mut vs, host)
+            st.selected = 1
+            let want = st.clipboard.items[st.input.clip_indices[1]].id
+            app_handle_key(mut st, mut vs, host, KEY_RETURN, 0, 200)
+            assert !st.visible && st.overlay.toast == ""
+            assert st.clipboard.items[0].id == want
+        }
+    }
+}
+
 test "Ask AI About This Clip opens a fresh Ask AI thread with the clip attached as clipboard context" {
     provide { std.sys.Host } {
         provide { AppTest } {

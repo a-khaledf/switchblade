@@ -17,6 +17,34 @@ priv fn app_after_clip_used(mut st: LauncherState, cid: ClipId, toast: str, now_
     if toast.len() > 0 { app_set_toast(mut st, toast, now_ns) }
 }
 
+/// Copy clip `ci` to the system clipboard and move it to the top of history. `quiet` skips the
+/// "Copied" toast for a caller that hides the panel next. False when the copy failed.
+priv fn app_copy_clip(mut st: LauncherState, host: HostHandle, ci: u64, quiet: bool, now_ns: u64) -> bool needs { AppServices, std.sys.Clock } {
+    let cid = st.clipboard.items[ci].id
+    let is_img = st.clipboard.items[ci].kind is ClipKind.Image
+    let ok = if is_img {
+        let ipath = st.clipboard.items[ci].image_path.clone()
+        app_clip_ensure_image_staged(st, ipath) && host_write_clipboard_image(host, ipath)
+    } else {
+        app_copy_clip_text(st, host, ci)
+    }
+    if ok {
+        host_haptic(host, HapticKind.Alignment)
+        app_after_clip_used(mut st, cid, if quiet { "" } else if is_img { "Copied image" } else { "Copied clip" }, now_ns)
+    } else {
+        app_set_toast(mut st, if is_img { "Image file missing" } else { "Couldn’t copy to clipboard" }, now_ns)
+    }
+    ok
+}
+
+/// ↵ in Clipboard when the Return Key setting is Copy: copy the selected clip, then hide the panel so
+/// the app underneath is frontmost again and ready for a paste. Demo stays open with the toast.
+priv fn app_clip_enter_copy(mut st: LauncherState, host: HostHandle, now_ns: u64) needs { AppServices, std.sys.Clock } {
+    let ci = clip_selected_item_idx(st) ?? return ()
+    let live = st.is_live()
+    if app_copy_clip(mut st, host, ci, live, now_ns) && live { app_hide(mut st, host) }
+}
+
 /// Toggle pin on the selected Clipboard row and glide the list to its new order.
 priv fn app_clamp_clip_selection(mut st: LauncherState) {
     let n = st.input.clip_indices.len()
@@ -93,19 +121,7 @@ priv fn app_exec_clip_action(mut st: LauncherState, host: HostHandle, action: Ro
             }
         }
         RowActionKind.CopyResult => {
-            let is_img = ckind is ClipKind.Image
-            let ok = if is_img {
-                let ipath = st.clipboard.items[ci].image_path.clone()
-                app_clip_ensure_image_staged(st, ipath) && host_write_clipboard_image(host, ipath)
-            } else {
-                app_copy_clip_text(st, host, ci)
-            }
-            if ok {
-                host_haptic(host, HapticKind.Alignment)
-                app_after_clip_used(mut st, cid, if is_img { "Copied image" } else { "Copied clip" }, now_ns)
-            } else {
-                app_set_toast(mut st, if is_img { "Image file missing" } else { "Couldn’t copy to clipboard" }, now_ns)
-            }
+            let _ = app_copy_clip(mut st, host, ci, false, now_ns)
         }
         RowActionKind.QuickLook => {
             if live_io && (ckind is ClipKind.Image) {
